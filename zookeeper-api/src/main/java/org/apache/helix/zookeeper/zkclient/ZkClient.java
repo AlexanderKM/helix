@@ -2141,6 +2141,9 @@ public class ZkClient implements Watcher {
     }
     int retryCount = 0;
     long currTime = System.currentTimeMillis();
+    T result = null;
+    boolean callableExecuted = false;
+
     try {
       while (true) {
         // Because ConnectionLossException and SessionExpiredException are caught but not thrown,
@@ -2159,7 +2162,9 @@ public class ZkClient implements Watcher {
             throw new IllegalStateException(
                 "ZkConnection is in invalid state! Please close this ZkClient and create new client.");
           }
-          return callable.call();
+          result = callable.call();
+          callableExecuted = true;
+          return result;
         } catch (ConnectionLossException e) {
           retryCauseCode = e.code();
           // we give the event thread some time to update the status to 'Disconnected'
@@ -2177,6 +2182,12 @@ public class ZkClient implements Watcher {
         } catch (KeeperException e) {
           throw ZkException.create(e);
         } catch (InterruptedException e) {
+          // If the callable executed successfully but we got interrupted after,
+          // return the result instead of throwing an exception
+          if (callableExecuted && result != null) {
+            LOG.warn("zkclient {}, Operation was interrupted but completed successfully", _uid);
+            return result;
+          }
           throw new ZkInterruptedException(e);
         } catch (Exception e) {
           throw ExceptionUtil.convertToRuntimeException(e);
